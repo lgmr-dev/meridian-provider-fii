@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "features": {
+    "fii/scraper": {
+      "description": "The FII scraper copied from Meridian at the source SHA: fetch, parse, raw cache",
+      "mayUse": ["fii/display-rule"]
+    },
+    "fii/display-rule": {
+      "description": "The Meridian display-text rule that the copied scraper imports, verbatim from the source SHA",
+      "mayUse": []
+    },
+    "plugin/runtime": {
+      "description": "The plug-in process: handshake, lock, HTTP handler, the fund_fundamentals wire mapping and the manifest",
+      "mayUse": ["fii/scraper"]
+    },
+    "release/tools": {
+      "description": "The archive builder, the frozen smoke, the cache seed and the host proof",
+      "mayUse": ["plugin/runtime", "fii/scraper"]
+    },
+    "tests": {
+      "description": "The test suites"
+    }
+  },
+  "owners": [
+    { "path": "server/fii_scraper.py", "feature": "fii/scraper" },
+    { "path": "server/__init__.py", "feature": "fii/scraper" },
+    { "path": "server/stock_selection_contract.py", "feature": "fii/display-rule" },
+    { "path": "meridian_provider_fii/**", "feature": "plugin/runtime" },
+    { "path": "tools/*.py", "feature": "release/tools" },
+    { "path": "tests/**", "feature": "tests" }
+  ],
+  "extract": [{ "tool": "scan", "files": ["**/*.py"], "roots": [""] }],
+  "ignore": [".venv/**", "tools/featuremap/**"]
+}

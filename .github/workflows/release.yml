@@ -1,0 +1,121 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - ".github/workflows/release.yml"
+      - ".python-version"
+      - "Makefile"
+      - "notices/**"
+      - "requirements.in"
+      - "requirements.lock"
+      - "requirements-build.lock"
+      - "tools/build_archive.py"
+      - "tools/install-uv.sh"
+      - "LICENSE"
+      - "tools/seed_cache.py"
+      - "tools/smoke_archive.py"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release-linux:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Check that the tag names the plug-in version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: grep -Fqx "VERSION = \"${TAG#v}\"" meridian_provider_fii/identity.py
+      - run: bash tools/install-uv.sh
+      - run: make build-archive
+      - run: make smoke-archive
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: archive-linux
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  release-smoke-ubuntu-24-04:
+    if: github.event_name == 'push'
+    needs: release-linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: bash tools/install-uv.sh
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: archive-linux
+          path: dist
+      - run: make install
+      - run: make smoke-archive BUILD_PYTHON=.venv/bin/python
+
+  release-macos:
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      UV_PYTHON_PREFERENCE: only-managed
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: bash tools/install-uv.sh
+      - run: |
+          uv python install --no-bin
+          make build-archive smoke-archive
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: archive-macos
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  draft-release:
+    if: github.event_name == 'push'
+    needs: [release-linux, release-smoke-ubuntu-24-04, release-macos]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: archive-*
+          path: dist
+          merge-multiple: true
+      - name: Create a draft release with the Linux and macOS archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          cd dist
+          test "$(ls ./*.tar.gz | wc -l)" -eq 2
+          {
+            echo "Install with the Meridian CLI, as \`contracts/README.md\` and Meridian issue #147, part (d), say:"
+            echo
+            echo '```'
+            echo 'meridian-backend plugin install <file> --sha256 <digest>'
+            echo '```'
+            echo
+            echo 'SHA-256 of the archives:'
+            echo
+            echo '```'
+            sha256sum ./*.tar.gz | sed 's|  \./|  |'
+            echo '```'
+          } > notes.md
+          gh release create "$TAG" ./*.tar.gz --repo "$REPOSITORY" --draft --verify-tag \
+            --title "$TAG" --notes-file notes.md

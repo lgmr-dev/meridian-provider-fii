@@ -1,0 +1,4 @@
+-r requirements.in
+pytest==9.0.3
+ruff==0.15.15
+jsonschema==4.26.0
