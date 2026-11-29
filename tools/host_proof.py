@@ -28,6 +28,7 @@ from tools.smoke_archive import closed_proxy  # noqa: E402
 
 TICKER = "SYNT11.SA"
 PROXY_BLOCK_MISSING = 7
+INHERITED_PROXY = {"http_proxy", "https_proxy", "all_proxy", "no_proxy"}
 HOST_CALLS = f"""
 import json, sys
 from server.plugins import launcher
@@ -62,7 +63,8 @@ def prove(args: argparse.Namespace) -> int:
         home = Path(scratch) / "plugins"
         data = Path(scratch) / "data"
         data.mkdir()
-        environment = {**os.environ, "MERIDIAN_PLUGIN_REGISTRY": str(home / "registry.json")}
+        environment = {key: value for key, value in os.environ.items() if key.lower() not in INHERITED_PROXY}
+        environment["MERIDIAN_PLUGIN_REGISTRY"] = str(home / "registry.json")
         pty_run = args.meridian / "desktop" / "fixture_plugin" / "pty_run.py"
         install = [
             args.python,

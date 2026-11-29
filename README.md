@@ -245,7 +245,8 @@ The archive gives no owner name to its files.
    GitHub-hosted macOS. Then it makes a draft release with the two archives
    and their SHA-256 digests.
 3. Download each archive of the draft. Run the host proof on a machine of the
-   archive target, with a Meridian checkout at `7fc60f8` or later:
+   archive target, with a Meridian checkout at `7fc60f8` or at a later commit
+   that accepts the contract revision of the archive:
 
    ```sh
    python tools/host_proof.py --meridian <Meridian checkout> \
