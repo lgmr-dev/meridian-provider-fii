@@ -4,9 +4,9 @@ Usage: python tools/host_proof.py --meridian <Meridian checkout> --python <Merid
   --archive <file> --sha256 <published digest>
 
 The proof uses a new temporary plug-in home and data directory. A seeded synthetic cache entry answers
-fund_fundamentals. The proof adds the proxy variables to the environment allowlist of the host in its own
-process only, and points them at a loopback port that the proof holds without a listener. A deliberate cache miss proves that no request
-leaves the machine. Meridian code does not change.
+fund_fundamentals. The proof drops each inherited proxy variable and points the proxy variables at a loopback
+port that the proof holds without a listener. The Meridian launcher forwards them to a market-data plug-in. A
+deliberate cache miss proves that no request leaves the machine. Meridian code does not change.
 """
 
 import argparse
@@ -35,7 +35,6 @@ from server.plugins import launcher
 from server.plugins.client import PluginProblem
 from server.plugins.host import PluginHost
 from server.plugins.registry import read_registry
-launcher.ENVIRONMENT_ALLOWLIST = (*launcher.ENVIRONMENT_ALLOWLIST, "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY")
 if launcher._plugin_environment(read_registry().entries[sys.argv[2]]).get("HTTPS_PROXY") != sys.argv[4]:
     sys.exit({PROXY_BLOCK_MISSING})
 host = PluginHost(data_dir=lambda: sys.argv[1])
