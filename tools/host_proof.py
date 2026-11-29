@@ -33,8 +33,9 @@ import json, sys
 from server.plugins import launcher
 from server.plugins.client import PluginProblem
 from server.plugins.host import PluginHost
+from server.plugins.registry import read_registry
 launcher.ENVIRONMENT_ALLOWLIST = (*launcher.ENVIRONMENT_ALLOWLIST, "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY")
-if launcher._plugin_environment().get("HTTPS_PROXY") != sys.argv[4]:
+if launcher._plugin_environment(read_registry().entries[sys.argv[2]]).get("HTTPS_PROXY") != sys.argv[4]:
     sys.exit({PROXY_BLOCK_MISSING})
 host = PluginHost(data_dir=lambda: sys.argv[1])
 result = {{"status_before": host.status()}}
