@@ -120,12 +120,13 @@ tests run both paths in one interpreter, so they cannot find this difference.
 
 ## Contract pin
 
-`contracts/` holds the `plugin-runtime/v1` and `market-data/v1` files of
-Meridian `aa5d0cbc4d0baef662e91cc087d8a15e97a76e3e`. `tests/test_contract.py`
-checks that the revision in `meridian_provider_fii/identity.py` is the hash of
-that text. The host accepts the plug-in only when the revisions are equal. To
-follow a new draft, replace the files and the constant in one pull request,
-then make a new release.
+`contracts/` holds the frozen `plugin-runtime/v1` and `market-data/v1` files
+of Meridian `4f9ed1ec745915b5534d3520ab84931256dda505`.
+`tests/test_contract.py` checks that the revision in
+`meridian_provider_fii/identity.py` is the hash of that text. The host accepts
+the plug-in on the minimum minor version of the contract only when the
+revisions are equal. To follow a new contract text, replace the files and the
+constant in one pull request, then make a new release.
 
 ## Set up a checkout
 
@@ -245,7 +246,7 @@ The archive gives no owner name to its files.
    GitHub-hosted macOS. Then it makes a draft release with the two archives
    and their SHA-256 digests.
 3. Download each archive of the draft. Run the host proof on a machine of the
-   archive target, with a Meridian checkout at `7fc60f8` or at a later commit
+   archive target, with a Meridian checkout at `4f9ed1e` or at a later commit
    that accepts the contract revision of the archive:
 
    ```sh

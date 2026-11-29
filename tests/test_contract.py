@@ -19,7 +19,7 @@ def test_the_pinned_market_data_revision_is_the_hash_of_the_vendored_contract_te
     assert stated == {
         "family": identity.FAMILY,
         "contract_version": identity.CONTRACT_VERSION,
-        "status": "draft",
+        "status": "frozen",
         "revision": revision,
     }
     assert revision == identity.CONTRACT_REVISION
