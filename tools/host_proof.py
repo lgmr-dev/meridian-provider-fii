@@ -4,9 +4,9 @@ Usage: python tools/host_proof.py --meridian <Meridian checkout> --python <Merid
   --archive <file> --sha256 <published digest>
 
 The proof uses a new temporary plug-in home and data directory. A seeded synthetic cache entry answers
-fund_fundamentals. The proof adds the proxy variables to the environment allowlist of the host in its own
-process only, and points them at a loopback port that the proof holds without a listener. A deliberate cache miss proves that no request
-leaves the machine. Meridian code does not change.
+fund_fundamentals. The proof drops each inherited proxy variable and points the proxy variables at a loopback
+port that the proof holds without a listener. The Meridian launcher forwards them to a market-data plug-in. A
+deliberate cache miss proves that no request leaves the machine. Meridian code does not change.
 """
 
 import argparse
@@ -28,13 +28,14 @@ from tools.smoke_archive import closed_proxy  # noqa: E402
 
 TICKER = "SYNT11.SA"
 PROXY_BLOCK_MISSING = 7
+INHERITED_PROXY = {"http_proxy", "https_proxy", "all_proxy", "no_proxy"}
 HOST_CALLS = f"""
 import json, sys
 from server.plugins import launcher
 from server.plugins.client import PluginProblem
 from server.plugins.host import PluginHost
-launcher.ENVIRONMENT_ALLOWLIST = (*launcher.ENVIRONMENT_ALLOWLIST, "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY")
-if launcher._plugin_environment().get("HTTPS_PROXY") != sys.argv[4]:
+from server.plugins.registry import read_registry
+if launcher._plugin_environment(read_registry().entries[sys.argv[2]]).get("HTTPS_PROXY") != sys.argv[4]:
     sys.exit({PROXY_BLOCK_MISSING})
 host = PluginHost(data_dir=lambda: sys.argv[1])
 result = {{"status_before": host.status()}}
@@ -61,7 +62,8 @@ def prove(args: argparse.Namespace) -> int:
         home = Path(scratch) / "plugins"
         data = Path(scratch) / "data"
         data.mkdir()
-        environment = {**os.environ, "MERIDIAN_PLUGIN_REGISTRY": str(home / "registry.json")}
+        environment = {key: value for key, value in os.environ.items() if key.lower() not in INHERITED_PROXY}
+        environment["MERIDIAN_PLUGIN_REGISTRY"] = str(home / "registry.json")
         pty_run = args.meridian / "desktop" / "fixture_plugin" / "pty_run.py"
         install = [
             args.python,
