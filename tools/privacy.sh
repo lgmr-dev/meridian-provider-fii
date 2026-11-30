@@ -98,7 +98,7 @@ check_ssh_signature() {
 
 check_signature() {
   local armored block found blocks
-  if ! blocks="$(awk '{ sub(/\r$/, "") } /^-----BEGIN SSH SIGNATURE-----/ { if (inside) print "-"; block = ""; inside = 1; next } /^-----END SSH SIGNATURE-----/ { if (inside) print "-" block; inside = 0; next } inside { gsub(/[ \t]/, ""); block = block $0 } END { if (inside) print "-" }' <<<"$2")"; then
+  if ! blocks="$(awk '{ sub(/\r$/, "") } /^-----BEGIN SSH SIGNATURE-----/ { if (inside) print "-"; block = ""; inside = 1; next } /^-----END SSH SIGNATURE-----/ { if (inside) print "-" block; inside = 0; next } inside { gsub(/[[:space:]]/, ""); block = block $0 } END { if (inside) print "-" }' <<<"$2")"; then
     fail "$1: the signature cannot be read"
     return 0
   fi
