@@ -51,10 +51,12 @@ ssh_fields() {
     BEGIN {
       split("ssh-ed25519:1 ssh-rsa:2 ssh-dss:4 ecdsa-sha2-nistp256:2 ecdsa-sha2-nistp384:2 ecdsa-sha2-nistp521:2 sk-ssh-ed25519@openssh.com:2 sk-ecdsa-sha2-nistp256@openssh.com:3", kinds, " ")
       for (i in kinds) {
-        split(kinds[i], kind, ":")
-        plain[kind[1]] = 1
-        sub(/(@openssh\.com)?$/, "-cert-v01@openssh.com", kind[1])
-        fields[kind[1]] = kind[2]
+        split(kinds[i], pair, ":")
+        count[pair[1]] = pair[2]
+        base[pair[1]] = pair[1]
+        certificate = pair[1]
+        sub(/(@openssh\.com)?$/, "-cert-v01@openssh.com", certificate)
+        base[certificate] = pair[1]
       }
     }
     { for (i = 1; i <= NF; i++) b[n++] = $i }
@@ -68,9 +70,13 @@ ssh_fields() {
       if (p != n) exit 1
       type = name(14, key)
       p = next_at(14, key)
-      if (type in plain) exit 0
-      if (!(type in fields)) exit 1
-      for (i = 0; i <= fields[type]; i++) p = next_at(p, key)
+      if (!(type in base)) exit 1
+      kind = base[type]
+      if (kind != type) p = next_at(p, key)
+      for (i = 1; i < count[kind]; i++) p = next_at(p, key)
+      if (kind ~ /^sk-/) printf "%s", octal(p, key)
+      p = next_at(p, key)
+      if (kind == type) exit 0
       p += 12
       printf "%s", octal(p, key)
       p = next_at(p, key)
@@ -92,7 +98,7 @@ check_signature() {
   local armored block found
   while read -r block; do
     check_ssh_signature "$1" "${block#-}"
-  done < <(awk '/^-----BEGIN SSH SIGNATURE-----$/ { block = ""; inside = 1; next } /^-----END SSH SIGNATURE-----$/ { print "-" block; inside = 0; next } inside { gsub(/ /, ""); block = block $0 } END { if (inside) print "-" }' <<<"$2")
+  done < <(awk '/^-----BEGIN SSH SIGNATURE-----$/ { block = ""; inside = 1; next } /^-----END SSH SIGNATURE-----$/ { if (inside) print "-" block; inside = 0; next } inside { gsub(/ /, ""); block = block $0 } END { if (inside) print "-" }' <<<"$2")
   armored="$(sed -n -E '/-----BEGIN (SIGNED MESSAGE|PKCS7|PGP SIGNATURE)-----/,/-----END (SIGNED MESSAGE|PKCS7|PGP SIGNATURE)-----/p' <<<"$2")"
   check_addresses "$1" "$(grep ':' <<<"$armored" || true)"
   block="$(grep -v -e '^-----' -e '^=' -e ':' <<<"$armored" | tr -d ' ' || true)"
