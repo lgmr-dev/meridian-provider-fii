@@ -32,7 +32,7 @@ real_homes() {
 
 check_signature() {
   local armored block found
-  armored="$(sed -n -E '/-----BEGIN (SIGNED MESSAGE|PKCS7|PGP SIGNATURE)-----/,/-----END (SIGNED MESSAGE|PKCS7|PGP SIGNATURE)-----/p' <<<"$2")"
+  armored="$(sed -n -E '/-----BEGIN (SIGNED MESSAGE|PKCS7|PGP SIGNATURE|SSH SIGNATURE)-----/,/-----END (SIGNED MESSAGE|PKCS7|PGP SIGNATURE|SSH SIGNATURE)-----/p' <<<"$2")"
   check_addresses "$1" "$(grep ':' <<<"$armored" || true)"
   block="$(grep -v -e '^-----' -e '^=' -e ':' <<<"$armored" | tr -d ' ' || true)"
   [[ -n "$block" ]] || return 0
@@ -40,7 +40,7 @@ check_signature() {
     fail "$1: the signature cannot be read"
     return 0
   fi
-  found="$(base64 --decode <<<"$block" | LC_ALL=C tr -c '[:print:]' '\n' | grep -oE "$email" || true)"
+  found="$(base64 --decode <<<"$block" | LC_ALL=C tr -c '[:print:]' '\n' | grep -oE "$email" | grep -vE '@openssh\.com$' || true)"
   while read -r address; do
     [[ -z "$address" ]] || check_address "$1" "$address"
   done < <(sort -u <<<"$found")
@@ -160,8 +160,8 @@ check_commit() {
   check_address "commit $short committer" "$(git log -1 --no-show-signature --format=%ce "$commit")"
   check_text "commit $short identity names" "$(git log -1 --no-show-signature --format='%an%n%cn' "$commit")"
   check_text "commit $short message" "$(git log -1 --no-show-signature --format=%B "$commit")"
-  check_signature "commit $short signature" "$(git cat-file commit "$commit" | awk '/^$/ { exit } /^gpgsig(-sha256)? / { sig = 1; sub(/^gpgsig(-sha256)? /, ""); print; next } /^ / { if (sig) { sub(/^ /, ""); print }; next } { sig = 0 }')"
-  mergetag="$(git cat-file commit "$commit" | awk '/^$/ { exit } /^mergetag / { tag = 1; sub(/^mergetag /, ""); print; next } /^ / { if (tag) { sub(/^ /, ""); print }; next } { tag = 0 }')"
+  check_signature "commit $short signature" "$(git cat-file commit "$commit" | awk 'body { next } /^$/ { body = 1; next } /^gpgsig(-sha256)? / { sig = 1; sub(/^gpgsig(-sha256)? /, ""); print; next } /^ / { if (sig) { sub(/^ /, ""); print }; next } { sig = 0 }')"
+  mergetag="$(git cat-file commit "$commit" | awk 'body { next } /^$/ { body = 1; next } /^mergetag / { tag = 1; sub(/^mergetag /, ""); print; next } /^ / { if (tag) { sub(/^ /, ""); print }; next } { tag = 0 }')"
   if [[ -n "$mergetag" ]]; then
     while IFS= read -r tagger; do
       check_address "commit $short merged tag tagger" "$tagger"
