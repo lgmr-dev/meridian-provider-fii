@@ -30,38 +30,69 @@ real_homes() {
     grep -viE "$system_homes" | sed -E 's#.*[/\\]##; s#[.]+$##' | grep -vixE "$synthetic_homes" || true
 }
 
-uint32_at() {
-  od -An -tu1 -j "$2" -N 4 "$1" | awk '{ for (i = 1; i <= NF; i++) n = n * 256 + $i } END { print n + 0 }'
+ssh_fields() {
+  od -An -v -tu1 | LC_ALL=C awk '
+    function next_at(p, limit) {
+      if (p + 4 > limit) exit 1
+      p += 4 + ((b[p] * 256 + b[p + 1]) * 256 + b[p + 2]) * 256 + b[p + 3]
+      if (p > limit) exit 1
+      return p
+    }
+    function name(p, limit,   i, end, s) {
+      end = next_at(p, limit)
+      for (i = p + 4; i < end; i++) s = s (b[i] > 32 && b[i] < 127 ? sprintf("%c", b[i]) : "?")
+      return s
+    }
+    function octal(p, limit,   i, end, s) {
+      end = next_at(p, limit)
+      for (i = p + 4; i < end; i++) s = s sprintf("\\0%03o", b[i])
+      return s "\\012"
+    }
+    BEGIN {
+      split("ssh-ed25519:1 ssh-rsa:2 ssh-dss:4 ecdsa-sha2-nistp256:2 ecdsa-sha2-nistp384:2 ecdsa-sha2-nistp521:2 sk-ssh-ed25519@openssh.com:2 sk-ecdsa-sha2-nistp256@openssh.com:3", kinds, " ")
+      for (i in kinds) {
+        split(kinds[i], kind, ":")
+        plain[kind[1]] = 1
+        sub(/(@openssh\.com)?$/, "-cert-v01@openssh.com", kind[1])
+        fields[kind[1]] = kind[2]
+      }
+    }
+    { for (i = 1; i <= NF; i++) b[n++] = $i }
+    END {
+      if (n < 10) exit 1
+      for (i = 0; i < 6; i++) magic = magic sprintf("%c", b[i])
+      if (magic != "SSHSIG") exit 1
+      key = next_at(10, n)
+      p = key
+      for (i = 0; i < 4; i++) p = next_at(p, n)
+      if (p != n) exit 1
+      type = name(14, key)
+      p = next_at(14, key)
+      if (type in plain) exit 0
+      if (!(type in fields)) exit 1
+      for (i = 0; i <= fields[type]; i++) p = next_at(p, key)
+      p += 12
+      printf "%s", octal(p, key)
+      p = next_at(p, key)
+      end = next_at(p, key)
+      for (q = p + 4; q < end; q = next_at(q, end)) printf "%s", octal(q, end)
+    }'
 }
 
 check_ssh_signature() {
-  local blob key size type listing
-  blob="$(mktemp)"
-  key="$(mktemp)"
-  if base64 --decode <<<"$2" >"$blob" 2>/dev/null && [[ "$(head -c 6 "$blob")" == SSHSIG ]]; then
-    size="$(uint32_at "$blob" 10)"
-    type="$(dd if="$blob" bs=1 skip=18 count="$(uint32_at "$blob" 14)" 2>/dev/null)"
-    if [[ "$type" == *-cert-v01@openssh.com ]]; then
-      printf '%s %s\n' "$type" "$(dd if="$blob" bs=1 skip=14 count="$size" 2>/dev/null | base64 | tr -d '\n')" >"$key"
-      if listing="$(ssh-keygen -L -f "$key" 2>/dev/null)"; then
-        check_text "$1" "$(awk '/^ *Key ID: / { sub(/^ *Key ID: "/, ""); sub(/"$/, ""); print; next } /^ *Principals:/ { p = 1; next } /^ *Critical Options:/ { p = 0 } p { sub(/^ +/, ""); print }' <<<"$listing")"
-      else
-        fail "$1: the SSH certificate cannot be read"
-      fi
-    elif [[ ! "$type" =~ ^[a-z0-9-]+(@openssh\.com)?$ ]]; then
-      fail "$1: the signature cannot be read"
-    fi
+  local text
+  if text="$(base64 --decode <<<"$2" 2>/dev/null | ssh_fields)"; then
+    check_text "$1" "$(printf '%b' "$text")"
   else
     fail "$1: the signature cannot be read"
   fi
-  rm -f "$blob" "$key"
 }
 
 check_signature() {
   local armored block found
   while read -r block; do
-    [[ -z "$block" ]] || check_ssh_signature "$1" "$block"
-  done < <(awk '/^-----BEGIN SSH SIGNATURE-----$/ { block = ""; inside = 1; next } /^-----END SSH SIGNATURE-----$/ { print block; inside = 0; next } inside { gsub(/ /, ""); block = block $0 }' <<<"$2")
+    check_ssh_signature "$1" "${block#-}"
+  done < <(awk '/^-----BEGIN SSH SIGNATURE-----$/ { block = ""; inside = 1; next } /^-----END SSH SIGNATURE-----$/ { print "-" block; inside = 0; next } inside { gsub(/ /, ""); block = block $0 } END { if (inside) print "-" }' <<<"$2")
   armored="$(sed -n -E '/-----BEGIN (SIGNED MESSAGE|PKCS7|PGP SIGNATURE)-----/,/-----END (SIGNED MESSAGE|PKCS7|PGP SIGNATURE)-----/p' <<<"$2")"
   check_addresses "$1" "$(grep ':' <<<"$armored" || true)"
   block="$(grep -v -e '^-----' -e '^=' -e ':' <<<"$armored" | tr -d ' ' || true)"
