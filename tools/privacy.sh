@@ -98,10 +98,14 @@ check_ssh_signature() {
 }
 
 check_signature() {
-  local armored block found
+  local armored block found blocks
+  if ! blocks="$(awk '{ sub(/\r$/, "") } /^-----BEGIN SSH SIGNATURE-----$/ { if (inside) print "-"; block = ""; inside = 1; next } /^-----END SSH SIGNATURE-----$/ { if (inside) print "-" block; inside = 0; next } inside { gsub(/ /, ""); block = block $0 } END { if (inside) print "-" }' <<<"$2")"; then
+    fail "$1: the signature cannot be read"
+    return 0
+  fi
   while read -r block; do
-    check_ssh_signature "$1" "${block#-}"
-  done < <(awk '{ sub(/\r$/, "") } /^-----BEGIN SSH SIGNATURE-----$/ { if (inside) print "-"; block = ""; inside = 1; next } /^-----END SSH SIGNATURE-----$/ { if (inside) print "-" block; inside = 0; next } inside { gsub(/ /, ""); block = block $0 } END { if (inside) print "-" }' <<<"$2")
+    [[ -z "$block" ]] || check_ssh_signature "$1" "${block#-}"
+  done <<<"$blocks"
   armored="$(sed -n -E '/-----BEGIN (SIGNED MESSAGE|PKCS7|PGP SIGNATURE)-----/,/-----END (SIGNED MESSAGE|PKCS7|PGP SIGNATURE)-----/p' <<<"$2")"
   check_addresses "$1" "$(grep ':' <<<"$armored" || true)"
   block="$(grep -v -e '^-----' -e '^=' -e ':' <<<"$armored" | tr -d ' ' || true)"
