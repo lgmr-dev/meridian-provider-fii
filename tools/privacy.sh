@@ -63,7 +63,7 @@ ssh_fields() {
     END {
       if (n < 10) exit 1
       for (i = 0; i < 6; i++) magic = magic sprintf("%c", b[i])
-      if (magic != "SSHSIG") exit 1
+      if (magic != "SSHSIG" || b[6] != 0 || b[7] != 0 || b[8] != 0 || b[9] != 1) exit 1
       key = next_at(10, n)
       p = key
       for (i = 0; i < 4; i++) p = next_at(p, n)
@@ -76,12 +76,15 @@ ssh_fields() {
       for (i = 1; i < count[kind]; i++) p = next_at(p, key)
       if (kind ~ /^sk-/) printf "%s", octal(p, key)
       p = next_at(p, key)
-      if (kind == type) exit 0
+      if (kind == type) exit (p != key)
       p += 12
       printf "%s", octal(p, key)
       p = next_at(p, key)
       end = next_at(p, key)
       for (q = p + 4; q < end; q = next_at(q, end)) printf "%s", octal(q, end)
+      p = end + 16
+      for (i = 0; i < 5; i++) p = next_at(p, key)
+      exit (p != key)
     }'
 }
 
@@ -98,7 +101,7 @@ check_signature() {
   local armored block found
   while read -r block; do
     check_ssh_signature "$1" "${block#-}"
-  done < <(awk '/^-----BEGIN SSH SIGNATURE-----$/ { block = ""; inside = 1; next } /^-----END SSH SIGNATURE-----$/ { if (inside) print "-" block; inside = 0; next } inside { gsub(/ /, ""); block = block $0 } END { if (inside) print "-" }' <<<"$2")
+  done < <(awk '{ sub(/\r$/, "") } /^-----BEGIN SSH SIGNATURE-----$/ { if (inside) print "-"; block = ""; inside = 1; next } /^-----END SSH SIGNATURE-----$/ { if (inside) print "-" block; inside = 0; next } inside { gsub(/ /, ""); block = block $0 } END { if (inside) print "-" }' <<<"$2")
   armored="$(sed -n -E '/-----BEGIN (SIGNED MESSAGE|PKCS7|PGP SIGNATURE)-----/,/-----END (SIGNED MESSAGE|PKCS7|PGP SIGNATURE)-----/p' <<<"$2")"
   check_addresses "$1" "$(grep ':' <<<"$armored" || true)"
   block="$(grep -v -e '^-----' -e '^=' -e ':' <<<"$armored" | tr -d ' ' || true)"
