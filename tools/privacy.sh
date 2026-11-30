@@ -98,7 +98,7 @@ check_ssh_signature() {
 
 check_signature() {
   local armored block found blocks
-  if ! blocks="$(awk '{ sub(/\r$/, "") } /^-----BEGIN SSH SIGNATURE-----/ { if (inside) print "-"; block = ""; inside = 1; next } /^-----END SSH SIGNATURE-----$/ { if (inside) print "-" block; inside = 0; next } inside { gsub(/ /, ""); block = block $0 } END { if (inside) print "-" }' <<<"$2")"; then
+  if ! blocks="$(awk '{ sub(/\r$/, "") } /^-----BEGIN SSH SIGNATURE-----/ { if (inside) print "-"; block = ""; inside = 1; next } /^-----END SSH SIGNATURE-----/ { if (inside) print "-" block; inside = 0; next } inside { gsub(/[ \t]/, ""); block = block $0 } END { if (inside) print "-" }' <<<"$2")"; then
     fail "$1: the signature cannot be read"
     return 0
   fi
@@ -223,7 +223,7 @@ check_text() {
 }
 
 check_commit() {
-  local commit="$1" short="${1:0:12}" links names mergetag tagger
+  local commit="$1" short="${1:0:12}" links names signature mergetag tagger
   links="$(git ls-tree -r "$commit" | awk '$1 == "120000" {print $4}')"
   check_links "$links" "commit $short" "git ls-tree -r $short"
   check_files "$commit" "commit $short"
@@ -233,7 +233,8 @@ check_commit() {
   check_address "commit $short committer" "$(git log -1 --no-show-signature --format=%ce "$commit")"
   check_text "commit $short identity names" "$(git log -1 --no-show-signature --format='%an%n%cn' "$commit")"
   check_text "commit $short message" "$(git log -1 --no-show-signature --format=%B "$commit")"
-  check_signature "commit $short signature" "$(git cat-file commit "$commit" | awk 'body { next } /^$/ { body = 1; next } /^gpgsig(-sha256)? / { sig = 1; sub(/^gpgsig(-sha256)? /, ""); print; next } /^ / { if (sig) { sub(/^ /, ""); print }; next } { sig = 0 }')"
+  signature="$(git cat-file commit "$commit" | awk 'body { next } /^$/ { body = 1; next } /^gpgsig(-sha256)? / { sig = 1; sub(/^gpgsig(-sha256)? /, ""); print; next } /^ / { if (sig) { sub(/^ /, ""); print }; next } { sig = 0 }')"
+  check_signature "commit $short signature" "$signature"
   mergetag="$(git cat-file commit "$commit" | awk 'body { next } /^$/ { body = 1; next } /^mergetag / { tag = 1; sub(/^mergetag /, ""); print; next } /^ / { if (tag) { sub(/^ /, ""); print }; next } { tag = 0 }')"
   if [[ -n "$mergetag" ]]; then
     while IFS= read -r tagger; do
