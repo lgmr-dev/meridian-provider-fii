@@ -61,6 +61,7 @@ ssh_fields() {
     }
     { for (i = 1; i <= NF; i++) b[n++] = $i }
     END {
+      if (n < 10) exit 1
       for (i = 0; i < 6; i++) magic = magic sprintf("%c", b[i])
       if (magic != "SSHSIG" || b[6] != 0 || b[7] != 0 || b[8] != 0 || b[9] != 1) exit 1
       key = next_at(10, n)
@@ -233,8 +234,11 @@ check_commit() {
   check_address "commit $short committer" "$(git log -1 --no-show-signature --format=%ce "$commit")"
   check_text "commit $short identity names" "$(git log -1 --no-show-signature --format='%an%n%cn' "$commit")"
   check_text "commit $short message" "$(git log -1 --no-show-signature --format=%B "$commit")"
-  signature="$(git cat-file commit "$commit" | awk 'body { next } /^$/ { body = 1; next } /^gpgsig(-sha256)? / { sig = 1; sub(/^gpgsig(-sha256)? /, ""); print; next } /^ / { if (sig) { sub(/^ /, ""); print }; next } { sig = 0 }')"
-  check_signature "commit $short signature" "$signature"
+  if signature="$(git cat-file commit "$commit" | awk 'body { next } /^$/ { body = 1; next } /^gpgsig(-sha256)? / { sig = 1; sub(/^gpgsig(-sha256)? /, ""); print; next } /^ / { if (sig) { sub(/^ /, ""); print }; next } { sig = 0 }')"; then
+    check_signature "commit $short signature" "$signature"
+  else
+    fail "commit $short signature: the signature cannot be read"
+  fi
   mergetag="$(git cat-file commit "$commit" | awk 'body { next } /^$/ { body = 1; next } /^mergetag / { tag = 1; sub(/^mergetag /, ""); print; next } /^ / { if (tag) { sub(/^ /, ""); print }; next } { tag = 0 }')"
   if [[ -n "$mergetag" ]]; then
     while IFS= read -r tagger; do
