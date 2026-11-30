@@ -31,7 +31,7 @@ real_homes() {
 }
 
 uint32_at() {
-  od -An -tu1 -j "$2" -N 4 "$1" | awk '{ print $1 * 16777216 + $2 * 65536 + $3 * 256 + $4 }'
+  od -An -tu1 -j "$2" -N 4 "$1" | awk '{ for (i = 1; i <= NF; i++) n = n * 256 + $i } END { print n + 0 }'
 }
 
 check_ssh_signature() {
