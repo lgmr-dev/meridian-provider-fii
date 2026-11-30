@@ -30,8 +30,82 @@ real_homes() {
     grep -viE "$system_homes" | sed -E 's#.*[/\\]##; s#[.]+$##' | grep -vixE "$synthetic_homes" || true
 }
 
+ssh_fields() {
+  LC_ALL=C awk '
+    function next_at(p, limit) {
+      if (p + 4 > limit) exit 1
+      p += 4 + ((b[p] * 256 + b[p + 1]) * 256 + b[p + 2]) * 256 + b[p + 3]
+      if (p > limit) exit 1
+      return p
+    }
+    function name(p, limit,   i, end, s) {
+      end = next_at(p, limit)
+      for (i = p + 4; i < end; i++) s = s (b[i] > 32 && b[i] < 127 ? sprintf("%c", b[i]) : "?")
+      return s
+    }
+    function octal(p, limit,   i, end, s) {
+      end = next_at(p, limit)
+      for (i = p + 4; i < end; i++) s = s sprintf("\\0%03o", b[i])
+      return s "\\012"
+    }
+    BEGIN {
+      split("ssh-ed25519:1 ssh-rsa:2 ssh-dss:4 ecdsa-sha2-nistp256:2 ecdsa-sha2-nistp384:2 ecdsa-sha2-nistp521:2 sk-ssh-ed25519@openssh.com:2 sk-ecdsa-sha2-nistp256@openssh.com:3", kinds, " ")
+      for (i in kinds) {
+        split(kinds[i], pair, ":")
+        count[pair[1]] = pair[2]
+        base[pair[1]] = pair[1]
+        certificate = pair[1]
+        sub(/(@openssh\.com)?$/, "-cert-v01@openssh.com", certificate)
+        base[certificate] = pair[1]
+      }
+    }
+    { for (i = 1; i <= NF; i++) b[n++] = $i }
+    END {
+      if (n < 10) exit 1
+      for (i = 0; i < 6; i++) magic = magic sprintf("%c", b[i])
+      if (magic != "SSHSIG" || b[6] != 0 || b[7] != 0 || b[8] != 0 || b[9] != 1) exit 1
+      key = next_at(10, n)
+      p = key
+      for (i = 0; i < 4; i++) p = next_at(p, n)
+      if (p != n) exit 1
+      type = name(14, key)
+      p = next_at(14, key)
+      if (!(type in base)) exit 1
+      kind = base[type]
+      if (kind != type) p = next_at(p, key)
+      for (i = 1; i < count[kind]; i++) p = next_at(p, key)
+      if (kind ~ /^sk-/) printf "%s", octal(p, key)
+      p = next_at(p, key)
+      if (kind == type) exit (p != key)
+      p += 12
+      printf "%s", octal(p, key)
+      p = next_at(p, key)
+      end = next_at(p, key)
+      for (q = p + 4; q < end; q = next_at(q, end)) printf "%s", octal(q, end)
+      p = end + 16
+      for (i = 0; i < 5; i++) p = next_at(p, key)
+      exit (p != key)
+    }'
+}
+
+check_ssh_signature() {
+  local text
+  if text="$(base64 --decode <<<"$2" 2>/dev/null | od -An -v -tu1 | ssh_fields)"; then
+    check_text "$1" "$(printf '%b' "$text")"
+  else
+    fail "$1: the signature cannot be read"
+  fi
+}
+
 check_signature() {
-  local armored block found
+  local armored block found blocks
+  if ! blocks="$(awk '/^-----BEGIN SSH SIGNATURE-----/ { if (inside) print "-"; block = ""; inside = 1; next } /^-----END SSH SIGNATURE-----/ { if (inside) print "-" block; inside = 0; next } inside { gsub(/[[:space:]]/, ""); block = block $0 } END { if (inside) print "-" }' <<<"$2")"; then
+    fail "$1: the signature cannot be read"
+    return 0
+  fi
+  while read -r block; do
+    [[ -z "$block" ]] || check_ssh_signature "$1" "${block#-}"
+  done <<<"$blocks"
   armored="$(sed -n -E '/-----BEGIN (SIGNED MESSAGE|PKCS7|PGP SIGNATURE)-----/,/-----END (SIGNED MESSAGE|PKCS7|PGP SIGNATURE)-----/p' <<<"$2")"
   check_addresses "$1" "$(grep ':' <<<"$armored" || true)"
   block="$(grep -v -e '^-----' -e '^=' -e ':' <<<"$armored" | tr -d ' ' || true)"
@@ -150,7 +224,7 @@ check_text() {
 }
 
 check_commit() {
-  local commit="$1" short="${1:0:12}" links names mergetag tagger
+  local commit="$1" short="${1:0:12}" links names signature mergetag tagger
   links="$(git ls-tree -r "$commit" | awk '$1 == "120000" {print $4}')"
   check_links "$links" "commit $short" "git ls-tree -r $short"
   check_files "$commit" "commit $short"
@@ -160,8 +234,14 @@ check_commit() {
   check_address "commit $short committer" "$(git log -1 --no-show-signature --format=%ce "$commit")"
   check_text "commit $short identity names" "$(git log -1 --no-show-signature --format='%an%n%cn' "$commit")"
   check_text "commit $short message" "$(git log -1 --no-show-signature --format=%B "$commit")"
-  check_signature "commit $short signature" "$(git cat-file commit "$commit" | awk '/^$/ { exit } /^gpgsig(-sha256)? / { sig = 1; sub(/^gpgsig(-sha256)? /, ""); print; next } /^ / { if (sig) { sub(/^ /, ""); print }; next } { sig = 0 }')"
-  mergetag="$(git cat-file commit "$commit" | awk '/^$/ { exit } /^mergetag / { tag = 1; sub(/^mergetag /, ""); print; next } /^ / { if (tag) { sub(/^ /, ""); print }; next } { tag = 0 }')"
+  if signature="$(git cat-file commit "$commit" | awk 'body { next } /^$/ { body = 1; next } /^gpgsig(-sha256)? / { sig = 1; sub(/^gpgsig(-sha256)? /, ""); print; next } /^ / { if (sig) { sub(/^ /, ""); print }; next } { sig = 0 }')"; then
+    check_signature "commit $short signature" "$signature"
+  else
+    fail "commit $short signature: the signature cannot be read"
+  fi
+  if ! mergetag="$(git cat-file commit "$commit" | awk 'body { next } /^$/ { body = 1; next } /^mergetag / { tag = 1; sub(/^mergetag /, ""); print; next } /^ / { if (tag) { sub(/^ /, ""); print }; next } { tag = 0 }')"; then
+    fail "commit $short merged tag: the merged tag cannot be read"
+  fi
   if [[ -n "$mergetag" ]]; then
     while IFS= read -r tagger; do
       check_address "commit $short merged tag tagger" "$tagger"
