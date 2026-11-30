@@ -30,9 +30,39 @@ real_homes() {
     grep -viE "$system_homes" | sed -E 's#.*[/\\]##; s#[.]+$##' | grep -vixE "$synthetic_homes" || true
 }
 
+uint32_at() {
+  od -An -tu1 -j "$2" -N 4 "$1" | awk '{ print $1 * 16777216 + $2 * 65536 + $3 * 256 + $4 }'
+}
+
+check_ssh_signature() {
+  local blob key size type listing
+  blob="$(mktemp)"
+  key="$(mktemp)"
+  if base64 --decode <<<"$2" >"$blob" 2>/dev/null && [[ "$(head -c 6 "$blob")" == SSHSIG ]]; then
+    size="$(uint32_at "$blob" 10)"
+    type="$(dd if="$blob" bs=1 skip=18 count="$(uint32_at "$blob" 14)" 2>/dev/null)"
+    if [[ "$type" == *-cert-v01@openssh.com ]]; then
+      printf '%s %s\n' "$type" "$(dd if="$blob" bs=1 skip=14 count="$size" 2>/dev/null | base64 | tr -d '\n')" >"$key"
+      if listing="$(ssh-keygen -L -f "$key" 2>/dev/null)"; then
+        check_text "$1" "$(awk '/^ *Key ID: / { sub(/^ *Key ID: "/, ""); sub(/"$/, ""); print; next } /^ *Principals:/ { p = 1; next } /^ *Critical Options:/ { p = 0 } p { sub(/^ +/, ""); print }' <<<"$listing")"
+      else
+        fail "$1: the SSH certificate cannot be read"
+      fi
+    elif [[ ! "$type" =~ ^[a-z0-9-]+(@openssh\.com)?$ ]]; then
+      fail "$1: the signature cannot be read"
+    fi
+  else
+    fail "$1: the signature cannot be read"
+  fi
+  rm -f "$blob" "$key"
+}
+
 check_signature() {
   local armored block found
-  armored="$(sed -n -E '/-----BEGIN (SIGNED MESSAGE|PKCS7|PGP SIGNATURE|SSH SIGNATURE)-----/,/-----END (SIGNED MESSAGE|PKCS7|PGP SIGNATURE|SSH SIGNATURE)-----/p' <<<"$2")"
+  while read -r block; do
+    [[ -z "$block" ]] || check_ssh_signature "$1" "$block"
+  done < <(awk '/^-----BEGIN SSH SIGNATURE-----$/ { block = ""; inside = 1; next } /^-----END SSH SIGNATURE-----$/ { print block; inside = 0; next } inside { gsub(/ /, ""); block = block $0 }' <<<"$2")
+  armored="$(sed -n -E '/-----BEGIN (SIGNED MESSAGE|PKCS7|PGP SIGNATURE)-----/,/-----END (SIGNED MESSAGE|PKCS7|PGP SIGNATURE)-----/p' <<<"$2")"
   check_addresses "$1" "$(grep ':' <<<"$armored" || true)"
   block="$(grep -v -e '^-----' -e '^=' -e ':' <<<"$armored" | tr -d ' ' || true)"
   [[ -n "$block" ]] || return 0
@@ -40,7 +70,7 @@ check_signature() {
     fail "$1: the signature cannot be read"
     return 0
   fi
-  found="$(base64 --decode <<<"$block" | LC_ALL=C tr -c '[:print:]' '\n' | grep -oE "$email" | grep -vE '@openssh\.com$' || true)"
+  found="$(base64 --decode <<<"$block" | LC_ALL=C tr -c '[:print:]' '\n' | grep -oE "$email" || true)"
   while read -r address; do
     [[ -z "$address" ]] || check_address "$1" "$address"
   done < <(sort -u <<<"$found")
