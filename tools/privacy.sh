@@ -31,7 +31,7 @@ real_homes() {
 }
 
 ssh_fields() {
-  od -An -v -tu1 | LC_ALL=C awk '
+  LC_ALL=C awk '
     function next_at(p, limit) {
       if (p + 4 > limit) exit 1
       p += 4 + ((b[p] * 256 + b[p + 1]) * 256 + b[p + 2]) * 256 + b[p + 3]
@@ -90,7 +90,7 @@ ssh_fields() {
 
 check_ssh_signature() {
   local text
-  if text="$(base64 --decode <<<"$2" 2>/dev/null | ssh_fields)"; then
+  if text="$(base64 --decode <<<"$2" 2>/dev/null | od -An -v -tu1 | ssh_fields)"; then
     check_text "$1" "$(printf '%b' "$text")"
   else
     fail "$1: the signature cannot be read"
@@ -99,7 +99,7 @@ check_ssh_signature() {
 
 check_signature() {
   local armored block found blocks
-  if ! blocks="$(awk '{ sub(/\r$/, "") } /^-----BEGIN SSH SIGNATURE-----/ { if (inside) print "-"; block = ""; inside = 1; next } /^-----END SSH SIGNATURE-----/ { if (inside) print "-" block; inside = 0; next } inside { gsub(/[[:space:]]/, ""); block = block $0 } END { if (inside) print "-" }' <<<"$2")"; then
+  if ! blocks="$(awk '/^-----BEGIN SSH SIGNATURE-----/ { if (inside) print "-"; block = ""; inside = 1; next } /^-----END SSH SIGNATURE-----/ { if (inside) print "-" block; inside = 0; next } inside { gsub(/[[:space:]]/, ""); block = block $0 } END { if (inside) print "-" }' <<<"$2")"; then
     fail "$1: the signature cannot be read"
     return 0
   fi
@@ -239,7 +239,9 @@ check_commit() {
   else
     fail "commit $short signature: the signature cannot be read"
   fi
-  mergetag="$(git cat-file commit "$commit" | awk 'body { next } /^$/ { body = 1; next } /^mergetag / { tag = 1; sub(/^mergetag /, ""); print; next } /^ / { if (tag) { sub(/^ /, ""); print }; next } { tag = 0 }')"
+  if ! mergetag="$(git cat-file commit "$commit" | awk 'body { next } /^$/ { body = 1; next } /^mergetag / { tag = 1; sub(/^mergetag /, ""); print; next } /^ / { if (tag) { sub(/^ /, ""); print }; next } { tag = 0 }')"; then
+    fail "commit $short merged tag: the merged tag cannot be read"
+  fi
   if [[ -n "$mergetag" ]]; then
     while IFS= read -r tagger; do
       check_address "commit $short merged tag tagger" "$tagger"
