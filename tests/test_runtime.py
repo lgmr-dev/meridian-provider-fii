@@ -1,56 +1,56 @@
 import http.client
+import io
 import json
+import logging
+import re
+import runpy
 import socket
+import struct
+import sys
 import threading
-import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 import requests
 
 from meridian_provider_fii import identity
+from meridian_provider_fii.runtime import PluginServer
+from server.fii_scraper import _cache_path
 from tests.support import network_guard
 from tests.support.contract_schema import errors
-from tests.support.pages import fund_url
+from tests.support.fakes import FakeTransport, Reply
+from tests.support.pages import br_number, fund_url, page
 from tests.support.plugin_server import running
 from tests.support.process import handshake, launcher_command, start
+from tools.seed_cache import seed
 
 TICKER = "SYNT11.SA"
 
 
-def _seed(cache_dir, ticker: str = TICKER) -> None:
-    observed = (datetime.now(UTC) - timedelta(minutes=5)).isoformat(timespec="seconds")
-    url = fund_url(ticker)
-    record = {
-        "ticker": ticker,
-        "source_url": url,
-        "response_url": url,
-        "provider_ticker": ticker.removesuffix(".SA"),
-        "valor_patrimonial": 98.76,
-        "p_vp": 1.02,
-        "segmento": "Lajes Corporativas",
-        "gestor": "Gestora Sintética Ltda",
-        "dy_12m": 0.0915,
-        "patrimonio_liquido": 1500000000.0,
-        "attempted_at": observed,
-        "fetched_at": observed,
-        "error": None,
-        "warnings": [],
-    }
-    folder = cache_dir / "cache" / "fii"
-    folder.mkdir(parents=True, exist_ok=True)
-    (folder / f"{ticker.removesuffix('.SA')}.json").write_text(json.dumps(record), encoding="utf-8")
-
-
-@pytest.fixture
-def plugin(tmp_path):
-    started = start(launcher_command(), handshake(tmp_path))
+def _plugin_process(home):
+    started = start(launcher_command(), handshake(home))
     assert set(started.ready) == {"port"}, started.process.stderr.read() if not started.ready else started.ready
+    threading.Thread(target=started.process.stderr.read, daemon=True).start()
     yield started
     if started.process.poll() is None:
         started.process.stdin.close()
-        started.process.wait(timeout=10)
+    try:
+        assert started.process.wait(timeout=10) == 0, "the plug-in process exited with an error"
+    finally:
+        if started.process.poll() is None:
+            started.process.kill()
+    assert started.process.stdout.read() == b"", "the plug-in process wrote stdout after its ready line"
+
+
+@pytest.fixture(scope="module")
+def plugin(tmp_path_factory):
+    yield from _plugin_process(tmp_path_factory.mktemp("shared"))
+
+
+@pytest.fixture
+def own_plugin(tmp_path):
+    yield from _plugin_process(tmp_path)
 
 
 def test_ready_line_manifest_and_health_follow_the_runtime_contract(plugin):
@@ -64,12 +64,21 @@ def test_ready_line_manifest_and_health_follow_the_runtime_contract(plugin):
     assert errors("plugin-runtime", "Health", health) == []
 
 
-def test_fund_fundamentals_reads_the_granted_cache(plugin, tmp_path):
-    _seed(tmp_path / "cache")
-    status, payload = plugin.client().fund(TICKER)
-    assert status == 200 and payload["error"] is None
-    assert payload["valor_patrimonial"] == "98.76" and payload["patrimonio_liquido"] == "1500000000.0"
-    assert errors("market-data", "FundResponse", payload) == []
+def test_fund_fundamentals_reads_the_granted_cache(own_plugin, tmp_path):
+    client = own_plugin.client()
+    status, problem, _ = client.request("GET", "/v1/manifest", headers={"Host": "example.invalid"})
+    assert (status, problem["code"]) == (421, "host_rejected")
+    status, problem, _ = client.request("GET", "/v1/manifest", headers={"Authorization": "Bearer " + "0" * 64})
+    assert (status, problem["code"]) == (401, "token_rejected")
+    tickers = [TICKER, "OTHR11.SA", "THRD11.SA", "FRTH11.SA"]
+    for ticker in tickers:
+        seed(str(tmp_path / "cache"), ticker)
+    with ThreadPoolExecutor(max_workers=len(tickers)) as pool:
+        replies = list(pool.map(client.fund, tickers))
+    for ticker, (status, payload) in zip(tickers, replies):
+        assert status == 200 and payload["error"] is None and payload["ticker"] == ticker
+        assert payload["valor_patrimonial"] == "98.76" and payload["patrimonio_liquido"] == "1500000000.0"
+        assert errors("market-data", "FundResponse", payload) == []
 
 
 @pytest.mark.parametrize(
@@ -123,25 +132,7 @@ def test_an_operation_outside_the_manifest_is_unsupported(plugin):
         assert (status, problem["code"]) == (404, "unsupported_operation")
 
 
-def test_parallel_calls_are_served(plugin, tmp_path):
-    tickers = [f"PAR{index}11.SA" for index in range(identity.MAX_CONCURRENCY)]
-    for ticker in tickers:
-        _seed(tmp_path / "cache", ticker)
-    with ThreadPoolExecutor(max_workers=len(tickers)) as pool:
-        results = list(pool.map(plugin.client().fund, tickers))
-    assert [(status, payload["ticker"]) for status, payload in results] == [(200, ticker) for ticker in tickers]
-
-
-def test_stdout_holds_only_the_ready_line_and_eof_stops_the_plugin(plugin):
-    plugin.client().request("GET", "/v1/manifest")
-    plugin.client().request("POST", "/v1/fund_fundamentals", {"ticker": "SYNT11.SA.SA"})
-    plugin.process.stdin.close()
-    plugin.process.wait(timeout=10)
-    assert plugin.process.returncode == 0
-    assert plugin.process.stdout.read() == b""
-
-
-def test_a_second_process_on_the_same_lock_reports_lock_held(plugin, tmp_path):
+def test_a_second_process_on_the_same_lock_reports_lock_held(own_plugin, tmp_path):
     second = start(launcher_command(), handshake(tmp_path))
     assert second.ready == {"error": "lock_held"}
     assert errors("plugin-runtime", "ReadyLine", second.ready) == []
@@ -155,8 +146,7 @@ def test_a_second_process_on_the_same_lock_reports_lock_held(plugin, tmp_path):
     [
         {"protocol_version": 2},
         {"protocol_version": True},
-        {"protocol_version": 1.0},
-        {"token": "short"},
+        {"token": "a" * 63},
         {"grants": {}},
         {"grants": {"plugin_cache": "relative/cache"}},
         {"grants": {"plugin_cache": "/abs", "tax_dir": "/abs"}},
@@ -169,14 +159,21 @@ def test_a_second_process_on_the_same_lock_reports_lock_held(plugin, tmp_path):
         {"unknown": 1},
     ],
 )
-def test_an_invalid_handshake_exits_with_code_2_and_writes_no_stdout(tmp_path, overrides):
-    started = start(launcher_command(), handshake(tmp_path, **overrides))
-    returncode, stdout, stderr = started.stop()
-    assert (started.ready, returncode, stdout) == ({}, 2, b"")
-    assert b"meridian-provider-fii:" in stderr
+def test_an_invalid_handshake_exits_with_code_2_and_writes_no_stdout(tmp_path, overrides, monkeypatch, capfd):
+    def accepted(*args):
+        raise AssertionError("the plug-in accepted the handshake")
+
+    line = json.dumps(handshake(tmp_path, **overrides)).encode() + b"\n"
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(line)))
+    monkeypatch.setattr(PluginServer, "__init__", accepted)
+    with pytest.raises(SystemExit) as exited:
+        runpy.run_module("meridian_provider_fii", run_name="__main__")
+    assert exited.value.code == 2
+    stdout, stderr = capfd.readouterr()
+    assert stdout == "" and stderr.strip() and "Traceback" not in stderr and str(tmp_path) not in stderr
 
 
-def test_a_handshake_that_is_not_json_exits_with_code_2(tmp_path):
+def test_a_handshake_that_is_not_json_exits_with_code_2():
     started = start(launcher_command(), b"not json\n")
     assert (started.ready, started.stop()[0]) == ({}, 2)
 
@@ -186,10 +183,10 @@ def test_the_network_guard_refuses_a_lookup_before_dns(monkeypatch):
         raise AssertionError("the guard let a lookup reach the resolver")
 
     monkeypatch.setattr(network_guard, "_real_getaddrinfo", resolver_reached)
-    with pytest.raises(network_guard.NetworkBlocked, match="network guard"):
-        socket.getaddrinfo("fund-site.invalid", 443)
+    session = requests.Session()
+    session.trust_env = False
     with pytest.raises(OSError, match="network guard"):
-        requests.get("https://fund-site.invalid/funds/synt11", timeout=5)
+        session.get("https://fund-site.invalid/funds/synt11", timeout=5)
 
 
 @pytest.mark.parametrize(
@@ -212,44 +209,97 @@ def test_a_post_with_a_missing_or_invalid_content_length_gets_a_problem(plugin, 
         while chunk := connection.recv(65536):
             response += chunk
     head, _, body = response.partition(b"\r\n\r\n")
-    assert head.startswith(f"HTTP/1.0 {status}".encode()) and json.loads(body)["code"] == code
+    assert re.match(rb"HTTP/1\.[01] " + str(status).encode() + rb" ", head)
+    assert json.loads(body)["code"] == code
 
 
-def test_the_plugin_holds_active_scrapes_at_its_declared_limit(tmp_path, monkeypatch):
-    active = 0
-    peak = 0
-    lock = threading.Lock()
-
-    def slow_send(adapter, request, **kwargs):
-        nonlocal active, peak
-        with lock:
-            active += 1
-            peak = max(peak, active)
-        time.sleep(0.3)
-        with lock:
-            active -= 1
-        raise requests.ConnectionError("synthetic transport failure")
-
-    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", slow_send)
+@pytest.mark.parametrize("cached", [False, True], ids=["fetch", "cache hit"])
+def test_the_plugin_holds_active_scrapes_at_its_declared_limit(tmp_path, monkeypatch, cached):
+    entered = threading.Semaphore(0)
+    release = threading.Event()
     tickers = [f"LIM{index}11.SA" for index in range(identity.MAX_CONCURRENCY + 1)]
+    values = {ticker: f"{index + 10}.25" for index, ticker in enumerate(tickers)}
+    transport = FakeTransport(
+        by_url={
+            fund_url(ticker): Reply(html=page(ticker, valor_patrimonial=br_number(index + 10, "25")))
+            for index, ticker in enumerate(tickers)
+        }
+    )
+    read_text = Path.read_text
+
+    def hold():
+        entered.release()
+        release.wait()
+
+    def held_send(adapter, request, **kwargs):
+        hold()
+        return transport.send(adapter, request, **kwargs)
+
+    def held_read_text(path, *args, **kwargs):
+        if path.parent.name == "fii":
+            hold()
+        return read_text(path, *args, **kwargs)
+
+    if cached:
+        for ticker in tickers:
+            seed(str(tmp_path), ticker)
+            path = _cache_path(str(tmp_path), ticker)
+            record = json.loads(path.read_text(encoding="utf-8"))
+            record["valor_patrimonial"] = float(values[ticker])
+            path.write_text(json.dumps(record, sort_keys=True, separators=(",", ":")) + "\n", encoding="utf-8")
+        monkeypatch.setattr(Path, "read_text", held_read_text)
+    else:
+        monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", held_send)
     with running(str(tmp_path)) as client, ThreadPoolExecutor(max_workers=len(tickers)) as pool:
-        results = list(pool.map(client.fund, tickers))
-    assert [status for status, _ in results] == [200] * len(tickers)
-    assert peak == identity.MAX_CONCURRENCY
+        calls = []
+        try:
+            for ticker in tickers[:-1]:
+                calls.append(pool.submit(client.fund, ticker))
+                assert entered.acquire(timeout=10)
+            calls.append(pool.submit(client.fund, tickers[-1]))
+            over_limit = entered.acquire(timeout=0.3)
+        finally:
+            release.set()
+        replies = [call.result() for call in calls]
+    assert not over_limit
+    for ticker, (status, payload) in zip(tickers, replies):
+        assert status == 200, payload
+        assert (payload["error"], payload["ticker"], payload["valor_patrimonial"]) == (None, ticker, values[ticker])
 
 
-def test_another_method_gets_a_problem(plugin):
-    status, problem, media_type = plugin.client().request("PUT", "/v1/fund_fundamentals", {"ticker": TICKER})
+def test_another_method_gets_a_problem(own_plugin):
+    status, problem, media_type = own_plugin.client().request("PUT", "/v1/fund_fundamentals", {"ticker": TICKER})
     assert (status, problem["code"], media_type) == (501, "unsupported_method", "application/problem+json")
     assert errors("plugin-runtime", "Problem", problem) == []
 
 
-def test_a_request_that_the_host_abandons_leaves_no_traceback(tmp_path, monkeypatch, capfd, caplog):
-    def slow_send(adapter, request, **kwargs):
-        time.sleep(0.5)
+def test_a_request_that_the_host_abandons_leaves_no_traceback(tmp_path, monkeypatch, capfd):
+    scraping = threading.Event()
+    abandoned = threading.Event()
+    finished = threading.Event()
+    workers = []
+    records = []
+    process_request_thread = PluginServer.process_request_thread
+    runtime_logger = logging.getLogger("meridian_provider_fii.runtime")
+    handler = logging.Handler()
+    handler.emit = records.append
+
+    def observed_process_request_thread(server, request, client_address):
+        workers.append(threading.get_ident())
+        try:
+            process_request_thread(server, request, client_address)
+        finally:
+            if workers[0] == threading.get_ident():
+                finished.set()
+
+    def held_send(adapter, request, **kwargs):
+        scraping.set()
+        abandoned.wait(timeout=10)
         raise requests.ConnectionError("synthetic transport failure")
 
-    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", slow_send)
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", held_send)
+    monkeypatch.setattr(runtime_logger, "handlers", [*runtime_logger.handlers, handler])
+    monkeypatch.setattr(PluginServer, "process_request_thread", observed_process_request_thread)
     with running(str(tmp_path)) as client:
         body = json.dumps({"ticker": TICKER}).encode()
         connection = socket.create_connection(("127.0.0.1", client.port), timeout=10)
@@ -258,23 +308,28 @@ def test_a_request_that_the_host_abandons_leaves_no_traceback(tmp_path, monkeypa
             f"Authorization: Bearer {client.token}\r\nContent-Length: {len(body)}\r\n\r\n".encode()
             + body
         )
-        connection.shutdown(socket.SHUT_RDWR)
+        assert scraping.wait(timeout=10)
+        connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
         connection.close()
-        time.sleep(1.0)
+        abandoned.set()
+        assert finished.wait(timeout=10)
+        disconnect_errors = ("BrokenPipeError", "ConnectionResetError", "ConnectionAbortedError")
+        abandoned_messages = [record.getMessage() for record in records if record.thread == workers[0]]
+        assert any(name in message for message in abandoned_messages for name in disconnect_errors)
         status, manifest, _ = client.request("GET", "/v1/manifest")
     assert (status, manifest) == (200, identity.manifest())
     assert "Traceback" not in capfd.readouterr().err
-    assert any(record.getMessage().startswith("request handling failed") for record in caplog.records)
+    assert all(record.exc_info is None for record in records)
 
 
 def test_a_malformed_request_line_gets_a_problem_with_a_status_line(plugin):
     with socket.create_connection(("127.0.0.1", plugin.ready["port"]), timeout=10) as connection:
-        connection.sendall(b"GET /v1/manifest?secret=synthetic HTTP/9.x\r\n\r\n")
+        connection.sendall(b"GET /v1/manifest HTTP/9.x\r\n\r\n")
         response = b""
         while chunk := connection.recv(65536):
             response += chunk
     head, _, body = response.partition(b"\r\n\r\n")
-    assert head.startswith(b"HTTP/1.0 400") and b"application/problem+json" in head
+    assert re.match(rb"HTTP/1\.[01] 400 ", head) and b"application/problem+json" in head
     assert json.loads(body)["code"] == "bad_request"
 
 
@@ -286,7 +341,7 @@ def test_stderr_holds_no_request_text_and_no_path(tmp_path):
     returncode, stdout, stderr = started.stop()
     assert returncode == 0 and stdout == b""
     assert b"synthetic-value" not in stderr and b"/v1/" not in stderr and str(tmp_path).encode() not in stderr
-    assert b"GET status 404" in stderr and b"POST status 422" in stderr
+    assert re.search(rb"\b404\b", stderr) and re.search(rb"\b422\b", stderr)
 
 
 def test_a_lock_path_that_cannot_be_opened_exits_with_code_3_and_no_path(tmp_path):

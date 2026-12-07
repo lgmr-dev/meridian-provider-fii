@@ -13,11 +13,11 @@ LAUNCHER = Path(__file__).with_name("guarded_main.py")
 ENVIRONMENT_ALLOWLIST = ("PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR")
 
 
-def handshake(home: Path, token: str | None = None, **overrides) -> dict:
+def handshake(home: Path, **overrides) -> dict:
     (home / "cache").mkdir(parents=True, exist_ok=True)
     line = {
         "protocol_version": 1,
-        "token": token or secrets.token_hex(32),
+        "token": secrets.token_hex(32),
         "grants": {"plugin_cache": str(home / "cache")},
         "secrets": {},
         "locale": "en",
@@ -36,12 +36,16 @@ class Started:
     def client(self) -> Client:
         return Client(self.ready["port"], self.token)
 
-    def stop(self, timeout: float = 10) -> tuple[int, bytes, bytes]:
-        stdout, stderr = self.process.communicate(timeout=timeout)
+    def stop(self) -> tuple[int, bytes, bytes]:
+        try:
+            stdout, stderr = self.process.communicate(timeout=10)
+        finally:
+            if self.process.poll() is None:
+                self.process.kill()
         return self.process.returncode, stdout, stderr
 
 
-def start(command: list[str], line: dict | bytes, timeout: float = 30) -> Started:
+def start(command: list[str], line: dict | bytes) -> Started:
     process = subprocess.Popen(
         command,
         stdin=subprocess.PIPE,
@@ -55,7 +59,7 @@ def start(command: list[str], line: dict | bytes, timeout: float = 30) -> Starte
     lines: list[bytes] = []
     reader = threading.Thread(target=lambda: lines.append(process.stdout.readline()), daemon=True)
     reader.start()
-    reader.join(timeout)
+    reader.join(30)
     if reader.is_alive():
         process.kill()
         raise TimeoutError("the plug-in wrote no ready line in time")
