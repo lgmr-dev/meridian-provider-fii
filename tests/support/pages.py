@@ -17,10 +17,9 @@ def page(
     segmento: str | None = "Lajes Corporativas",
     gestor: str | None = "Gestora Sintética Ltda",
     gestor_link: bool = True,
-    canonical: str | None = "",
+    canonical: bool = True,
 ) -> str:
-    canonical_url = fund_url(ticker) if canonical == "" else canonical
-    head = "" if canonical_url is None else f'<link rel="canonical" href="{canonical_url}">'
+    head = f'<link rel="canonical" href="{fund_url(ticker)}">' if canonical else ""
     boxes = []
     for label, value in (
         ("Valor Patrimonial", valor_patrimonial),

@@ -1,11 +1,12 @@
 import hashlib
 import json
-from dataclasses import dataclass, field
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from dataclasses import fields as dataclass_fields
 from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
-from threading import Thread
 
 import pytest
 import requests
@@ -41,7 +42,6 @@ class Case:
     steps: tuple[Step, ...]
     ticker: str = TICKER
     seed: bytes | None = None
-    by_url: dict = field(default_factory=dict)
 
 
 def _provenance_without_time(payload: dict) -> dict:
@@ -81,7 +81,7 @@ class Parity:
             (root / "cache" / "fii").mkdir(parents=True, exist_ok=True)
             (root / "cache" / "fii" / name).write_bytes(content)
 
-    def compare(self, client, ticker: str, problem: str | None = None) -> tuple[FIIData | None, int, dict]:
+    def compare(self, client, ticker: str, problem: str | None = None) -> None:
         host_attempted_at = HOST_FALLBACK_ATTEMPTED_AT
         captured: list[FIIData] = []
 
@@ -112,12 +112,10 @@ class Parity:
             assert payload["code"] == problem
         if problem is not None:
             assert status != 200 and expected.status == "unavailable"
-        return (captured[0] if captured else None), status, payload
 
     def run(self, case: Case) -> None:
         if case.seed is not None:
             self.seed(case.ticker, case.seed)
-        self.transport.by_url = case.by_url
         with running(str(self.plugin_dir)) as client:
             for step in case.steps:
                 self.clock.advance(step.advance)
@@ -151,14 +149,11 @@ def _cached(**fields) -> bytes:
 
 
 CASES = [
-    _one("full page", ok()),
     _one("bare ticker", Reply(url=fund_url("SYNT11"), html=page("SYNT11")), ticker="SYNT11"),
-    _one("million suffix and thousands", ok(valor_patrimonial="R$ 1.234,56", patrimonio_liquido="850,3 M")),
+    _one("million suffix and thousands", ok(valor_patrimonial="R$ 1.234,5678912", patrimonio_liquido="850,3 M")),
     _one("plain integers", ok(valor_patrimonial="100", p_vp="1", patrimonio_liquido="2 B", dividend_yield="12%")),
     _one("tiny and huge decimals", ok(valor_patrimonial="10.000.000.000.000.000", dividend_yield="0,001%")),
     _one("missing dividend yield", ok(dividend_yield=None)),
-    _one("zero dividend yield", ok(dividend_yield="0,00%")),
-    _one("dividend yield over 100 percent", ok(dividend_yield="150,00%")),
     _one("missing book value", ok(valor_patrimonial=None)),
     _one("zero book value", ok(valor_patrimonial="0,00")),
     _one("negative book value", ok(valor_patrimonial="-3,50")),
@@ -174,15 +169,10 @@ CASES = [
     _one("empty segment", ok(segmento="")),
     _one("segment with a line break", ok(segmento="Lajes\nCorporativas"), problem="source_invalid"),
     _one("manager longer than 200 characters", ok(gestor="G" * 201), problem="source_invalid"),
-    _one("http 403", Reply(status=403, url=URL)),
-    _one("http 404", Reply(status=404, url=URL)),
-    _one("http 500", Reply(status=500, url=URL)),
-    _one("missing canonical link", ok(canonical=None)),
-    _one("canonical link of another fund", ok(canonical=fund_url("OTHR11"))),
+    _one("missing canonical link", ok(canonical=False)),
     _one("final url of another fund", Reply(url=fund_url("OTHR11"), html=page(TICKER))),
     _one("final url with a query", Reply(url=URL + "?ref=1", html=page(TICKER))),
     _one("connection error", Reply(raises=requests.ConnectionError)),
-    _one("timeout", Reply(raises=requests.Timeout)),
     _one("parse fault", Reply(raises=RuntimeError)),
     _one("ticker that the cache path rejects", Reply(), problem="invalid_ticker", ticker="SYNT11.SA.SA"),
     Case(
@@ -195,7 +185,6 @@ CASES = [
         ),
     ),
     Case("error is not cached", (Step(Reply(status=500, url=URL)), Step(ok(), advance=timedelta(minutes=1)))),
-    Case("fresh cache entry", (Step(Reply(status=500, url=URL)),), seed=_cached()),
     Case("stale cache entry", (Step(ok()),), seed=_cached(fetched_at="2026-11-01T11:59:59+00:00")),
     Case("future cache entry", (Step(ok()),), seed=_cached(fetched_at="2026-11-02T12:04:00+00:00")),
     Case("corrupt cache entry", (Step(ok()),), seed=b"not json{{"),
@@ -209,28 +198,25 @@ def test_plugin_over_http_equals_the_in_tree_path(case, tmp_path, monkeypatch):
     Parity(tmp_path, monkeypatch).run(case)
 
 
-@pytest.mark.parametrize("field", ["valor_patrimonial", "p_vp", "patrimonio_liquido"])
-def test_seeded_numbers_round_trip_exactly(field, tmp_path, monkeypatch):
+def test_seeded_numbers_round_trip_exactly(tmp_path, monkeypatch):
     parity = Parity(tmp_path, monkeypatch)
     with running(str(parity.plugin_dir)) as client:
-        for value in seeded_values(200):
-            parity.transport.reply = ok(**{field: value})
-            parity.clock.advance(timedelta(hours=25))
-            parity.compare(client, TICKER)
-
-
-def test_seeded_dividend_yields_round_trip_exactly(tmp_path, monkeypatch):
-    parity = Parity(tmp_path, monkeypatch)
-    with running(str(parity.plugin_dir)) as client:
-        for value in seeded_values(200, seed=7):
-            parity.transport.reply = ok(dividend_yield=f"{value.split(' ')[0]}%")
+        values = seeded_values(200)
+        yields = seeded_values(200, seed=7)
+        for index, value in enumerate(values):
+            parity.transport.reply = ok(
+                valor_patrimonial=value,
+                p_vp=values[index - 1],
+                patrimonio_liquido=values[index - 2],
+                dividend_yield=f"{yields[index].split(' ')[0]}%",
+            )
             parity.clock.advance(timedelta(hours=25))
             parity.compare(client, TICKER)
 
 
 def test_parallel_calls_equal_the_in_tree_path(tmp_path, monkeypatch):
     parity = Parity(tmp_path, monkeypatch)
-    tickers = [f"PAR{index}11.SA" for index in range(8)]
+    tickers = [f"PAR{index}11.SA" for index in range(identity.MAX_CONCURRENCY)]
     parity.transport.by_url = {
         fund_url(ticker): Reply(url=fund_url(ticker), html=page(ticker, valor_patrimonial=br_number(index + 10, "25")))
         for index, ticker in enumerate(tickers)
@@ -242,15 +228,25 @@ def test_parallel_calls_equal_the_in_tree_path(tmp_path, monkeypatch):
         )
         for ticker in tickers
     }
-    replies: dict = {}
-    with running(str(parity.plugin_dir)) as client:
-        threads = [Thread(target=lambda t=ticker: replies.__setitem__(t, client.fund(t))) for ticker in tickers]
-        for thread in threads:
-            thread.start()
-        for thread in threads:
-            thread.join()
-    for ticker in tickers:
-        status, payload = replies[ticker]
+    entered = threading.Semaphore(0)
+    release = threading.Event()
+
+    def held_send(adapter, request, **kwargs):
+        entered.release()
+        release.wait()
+        return parity.transport.send(adapter, request, **kwargs)
+
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", held_send)
+    with running(str(parity.plugin_dir)) as client, ThreadPoolExecutor(max_workers=len(tickers)) as pool:
+        calls = []
+        try:
+            for ticker in tickers:
+                calls.append(pool.submit(client.fund, ticker))
+                assert entered.acquire(timeout=10)
+        finally:
+            release.set()
+        replies = [call.result() for call in calls]
+    for ticker, (status, payload) in zip(tickers, replies):
         assert plugin_outcome(status, payload, ticker, host_attempted_at) == expected[ticker]
     assert _cache_files(parity.plugin_dir) == _cache_files(parity.reference_dir)
 

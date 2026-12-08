@@ -1,4 +1,5 @@
 import hashlib
+import json
 import os
 import tarfile
 from pathlib import Path
@@ -21,6 +22,7 @@ def _payload(root: Path) -> Path:
     executable.chmod(0o755)
     (payload / "_internal" / "library.so").write_bytes(b"synthetic library")
     (payload / "_internal" / "alias.so").symlink_to("library.so")
+    (payload / "_internal" / "dotted.so").symlink_to("./library.so")
     return payload
 
 
@@ -43,7 +45,7 @@ def _extract(archive: Path, destination: Path) -> Path:
     return destination
 
 
-def test_the_archive_holds_the_payload_contracts_plugin_json_and_sums(tmp_path):
+def test_the_archive_holds_the_payload_contracts_plugin_json_and_sums_and_names_no_owner(tmp_path):
     archive, digest = build(_payload(tmp_path), _analysis(tmp_path), tmp_path / "out", TARGET)
     assert archive.name == f"meridian-provider-fii-{identity.VERSION}-{TARGET}.tar.gz"
     assert digest == hashlib.sha256(archive.read_bytes()).hexdigest()
@@ -64,6 +66,7 @@ def test_the_archive_holds_the_payload_contracts_plugin_json_and_sums(tmp_path):
         COMMAND,
         "LICENSE",
         "bin/meridian-provider-fii/_internal/alias.so",
+        "bin/meridian-provider-fii/_internal/dotted.so",
         "bin/meridian-provider-fii/_internal/library.so",
         "contracts/LICENSE",
         "contracts/market-data/v1/openapi.json",
@@ -71,17 +74,15 @@ def test_the_archive_holds_the_payload_contracts_plugin_json_and_sums(tmp_path):
         "plugin.json",
     }
     assert "link:library.so  bin/meridian-provider-fii/_internal/alias.so" in lines
+    assert "link:library.so  bin/meridian-provider-fii/_internal/dotted.so" in lines
+    assert build_archive.build_sums(root) == (root / SUMS_NAME).read_bytes()
     assert os.access(root / COMMAND, os.X_OK)
-    assert build_archive.build_sums(root).decode("utf-8") == sums
     vendored = Path(build_archive.ROOT) / "contracts" / "market-data" / "v1" / "openapi.json"
     assert (root / "contracts/market-data/v1/openapi.json").read_bytes() == vendored.read_bytes()
-
-
-def test_the_archive_names_no_owner_of_the_build_machine(tmp_path):
-    archive, _ = build(_payload(tmp_path), _analysis(tmp_path), tmp_path / "out", TARGET)
     with tarfile.open(archive, "r:gz") as bundle:
         owners = {(member.uid, member.gid, member.uname, member.gname) for member in bundle.getmembers()}
     assert owners == {(0, 0, "", "")}
+    assert json.loads((root / "plugin.json").read_text(encoding="utf-8")) == plugin_json(TARGET)
 
 
 def test_plugin_json_follows_the_contract_and_the_host_rules():
@@ -116,15 +117,6 @@ def test_a_payload_without_the_executable_fails_the_build(tmp_path):
     (payload / "meridian-provider-fii").unlink()
     with pytest.raises(ArchiveError, match="executable"):
         build(payload, _analysis(tmp_path), tmp_path / "out", TARGET)
-
-
-def test_a_link_in_a_form_that_extraction_changes_is_written_in_normal_form(tmp_path):
-    payload = _payload(tmp_path)
-    (payload / "_internal" / "dotted.so").symlink_to("./library.so")
-    archive, _ = build(payload, _analysis(tmp_path), tmp_path / "out", TARGET)
-    root = _extract(archive, tmp_path / "version")
-    assert os.readlink(root / "bin/meridian-provider-fii/_internal/dotted.so") == "library.so"
-    assert build_archive.build_sums(root) == (root / SUMS_NAME).read_bytes()
 
 
 def test_a_bundled_site_package_file_without_a_distribution_fails_the_build(tmp_path):
