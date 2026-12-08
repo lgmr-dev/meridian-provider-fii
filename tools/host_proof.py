@@ -1,13 +1,4 @@
-"""Install a release archive with the Meridian CLI and call it through the Meridian plug-in host.
-
-Usage: python tools/host_proof.py --meridian <Meridian checkout> --python <Meridian venv python> \
-  --archive <file> --sha256 <published digest>
-
-The proof uses a new temporary plug-in home and data directory. A seeded synthetic cache entry answers
-fund_fundamentals. The proof drops each inherited proxy variable and points the proxy variables at a loopback
-port that the proof holds without a listener. The Meridian launcher forwards them to a market-data plug-in. A
-deliberate cache miss proves that no request leaves the machine. Meridian code does not change.
-"""
+"""Install a release archive with the Meridian CLI and call it through the Meridian plug-in host."""
 
 import argparse
 import hashlib

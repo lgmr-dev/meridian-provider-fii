@@ -1,14 +1,6 @@
-"""Start the frozen plug-in of a release archive and check it against the plugin-runtime contract.
+"""Start the frozen plug-in of a release archive and check it against the plugin-runtime contract."""
 
-Usage: python tools/smoke_archive.py [archive]
-
-Without an argument, the smoke uses dist/<id>-<version>-<target>.tar.gz for this version and platform.
-
-A seeded synthetic cache entry answers fund_fundamentals. The plug-in environment points each request at a
-loopback port that the smoke holds without a listener, and a deliberate cache miss proves that no request
-leaves the machine.
-"""
-
+import argparse
 import http.client
 import json
 import os
@@ -204,12 +196,12 @@ def smoke(archive: Path) -> dict:
 
 
 def main() -> int:
-    if len(sys.argv) > 2:
-        print(__doc__, file=sys.stderr)
-        return 2
     default = ROOT / "dist" / f"{identity.PLUGIN_ID}-{identity.VERSION}-{host_target()}.tar.gz"
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("archive", type=Path, nargs="?", default=default, help=f"default: dist/{default.name}")
+    args = parser.parse_args()
     try:
-        print(json.dumps(smoke(Path(sys.argv[1]) if len(sys.argv) == 2 else default), indent=2))
+        print(json.dumps(smoke(args.archive), indent=2))
     except SmokeError as exc:
         print(f"Smoke failed: {exc}", file=sys.stderr)
         return 1

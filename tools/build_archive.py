@@ -1,9 +1,4 @@
-"""Package a PyInstaller one-folder payload as a release archive of the plugin-runtime contract.
-
-Run from the repository root:
-  python tools/build_archive.py --payload build/dist/meridian-provider-fii \
-    --analysis build/work/meridian-provider-fii --out dist
-"""
+"""Package a PyInstaller one-folder payload as a release archive of the plugin-runtime contract."""
 
 import argparse
 import ast
