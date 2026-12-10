@@ -1,5 +1,3 @@
-"""Write one fresh synthetic raw-cache entry, so a frozen plug-in answers without a network call."""
-
 import json
 import sys
 from datetime import UTC, datetime, timedelta
