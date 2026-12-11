@@ -64,5 +64,3 @@ Make it only after an owner decision:
 
 - Use the PR title as the subject of the squash commit. Add a
   `Signed-off-by` line to each commit.
-- The attribution rule of the base applies in this repository also when
-  `sentinel.attribution` is not `off`.
