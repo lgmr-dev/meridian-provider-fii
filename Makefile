@@ -11,6 +11,7 @@ install:
 
 hooks:
 	git config core.hooksPath tools/hooks
+	git config sentinel.attribution off
 
 lint:
 	tools/privacy.sh index

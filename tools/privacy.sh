@@ -14,7 +14,8 @@ ssh_remote='(^|[^A-Za-z0-9._%+-])git@[A-Za-z0-9.-]+(:|/)[A-Za-z0-9._~/-]+'
 url_user='([Hh][Tt][Tt][Pp][Ss]?://)[A-Za-z0-9._~%:+-]+@(([[:alnum:].-]|[^[:print:][:cntrl:][:space:]])+(:[0-9]+|/+[+]?[[:alnum:]_~%-]))'
 quotes="$(printf '\342\200\234|\342\200\235|\342\200\230|\342\200\231|\302\253|\302\273|\342\200\271|\342\200\272')"
 personal_mail='([[:alnum:]._%+-]|[^[:print:][:cntrl:][:space:]])+@(gmail|googlemail|mail|hotmail|outlook|live|msn|passport|icloud|me|mac|yahoo|ymail|rocketmail|aol|aim|proton|protonmail|pm|tutanota|tuta|tutamail|keemail|fastmail|hey|posteo|mailbox|runbox|startmail|disroot|riseup|skiff|duck|zoho|att|sbcglobal|bellsouth|pacbell|prodigy|swbell|ameritech|flash|comcast|xfinity|verizon|cox|charter|spectrum|rr|twc|earthlink|juno|netzero|frontier|frontiernet|centurylink|windstream|optonline|optimum|suddenlink|mediacom|shaw|rogers|sympatico|bell|videotron|telus|cogeco|btinternet|btopenworld|sky|virginmedia|ntlworld|blueyonder|talktalk|tiscali|gmx|web|t-online|freenet|arcor|free|sfr|neuf|laposte|orange|wanadoo|libero|virgilio|alice|tin|tim|seznam|centrum|atlas|onet|wp|o2|interia|abv|yandex|ya|rambler|inbox|list|bk|naver|daum|hanmail|nate|163|126|yeah|qq|foxmail|sina|sohu|aliyun|rediffmail|uol|bol|terra|ig|bigpond|optusnet|iinet|tpg|xtra)(\.[A-Za-z]{2,3}){1,2}([^A-Za-z0-9-]|$)'
-public_address='^([^@[:space:]]+@users\.noreply\.(github|gitlab)\.com|(noreply|support|web-flow)@github\.com|noreply@(anthropic|openai)\.com|[^@[:space:]]+@([a-z0-9-]+\.)*example\.(com|net|org)|[^@[:space:]]+@([a-z0-9-]+\.)*(example|invalid|test|localhost))$'
+public_address='^([^@[:space:]]+@users\.noreply\.(github|gitlab)\.com|(noreply|support|web-flow)@github\.com|[^@[:space:]]+@([a-z0-9-]+\.)*example\.(com|net|org)|[^@[:space:]]+@([a-z0-9-]+\.)*(example|invalid|test|localhost))$'
+model_address='^noreply@(anthropic|openai)\.com$'
 not_address='@(v?[0-9]+\.[0-9]|[0-9]+x\.|[A-Za-z0-9_.-]+\.(service|socket|timer|target|mount|path|slice|scope|device|swap|automount)$)'
 spaced=users-path-with-a-space
 status=0
@@ -189,7 +190,11 @@ check_links() {
 check_address() {
   local address
   address="$(tr '[:upper:]' '[:lower:]' <<<"$2")"
-  [[ "$address" =~ $public_address ]] || fail "$1: use a GitHub noreply address"
+  if [[ "$address" =~ $model_address ]]; then
+    fail "$1: remove the model attribution"
+  elif [[ ! "$address" =~ $public_address ]]; then
+    fail "$1: use a GitHub noreply address"
+  fi
 }
 
 check_addresses() {
