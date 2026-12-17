@@ -41,7 +41,19 @@ shasum -a 256 meridian-provider-fii-<version>-<target>.tar.gz
 
 ### Check the provenance
 
-The release workflow makes no artifact attestation. Run these commands:
+A release from the current `release.yml` has a GitHub artifact attestation.
+Verify it:
+
+```sh
+gh attestation verify meridian-provider-fii-<version>-<target>.tar.gz \
+  -R lgmr-dev/meridian-provider-fii \
+  --signer-workflow lgmr-dev/meridian-provider-fii/.github/workflows/release.yml \
+  --source-ref refs/tags/v<version> --deny-self-hosted-runners
+```
+
+When the command passes, skip the other checks of this section. Releases up to
+v0.2.0 have no attestation, so the command fails for them. For such a release,
+run these commands:
 
 ```sh
 gh api repos/lgmr-dev/meridian-provider-fii/commits/v<version> --jq .sha
