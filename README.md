@@ -41,11 +41,28 @@ shasum -a 256 meridian-provider-fii-<version>-<target>.tar.gz
 
 ### Check the provenance
 
-The release workflow makes no artifact attestation. Run these commands:
+Read the tag commit and compare it with `main`:
 
 ```sh
 gh api repos/lgmr-dev/meridian-provider-fii/commits/v<version> --jq .sha
 gh api repos/lgmr-dev/meridian-provider-fii/compare/main...v<version> --jq .status
+```
+
+A release from the current `release.yml` has a GitHub artifact attestation.
+Verify it with the tag commit from the first command:
+
+```sh
+gh attestation verify meridian-provider-fii-<version>-<target>.tar.gz \
+  -R lgmr-dev/meridian-provider-fii \
+  --signer-workflow lgmr-dev/meridian-provider-fii/.github/workflows/release.yml \
+  --source-ref refs/tags/v<version> --source-digest <tag commit> \
+  --deny-self-hosted-runners
+```
+
+Releases up to v0.2.0 have no attestation, so the command fails for them. For
+such a release, also run these commands:
+
+```sh
 gh run list -R lgmr-dev/meridian-provider-fii --workflow release.yml \
   --branch v<version> --json databaseId,event,conclusion,headSha
 gh run view <databaseId> -R lgmr-dev/meridian-provider-fii --log | grep <digest>
@@ -56,9 +73,9 @@ The checks pass when all of these are true:
 - The uploader of each asset is `github-actions[bot]`.
 - The compare status is `identical` or `behind`, so the tag commit is on
   `main`.
-- One run has the event `push`, the conclusion `success` and the tag commit as
-  `headSha`.
-- The log of that run prints the digest of your archive.
+- The attestation command passes. For a release up to v0.2.0: one run has the
+  event `push`, the conclusion `success` and the tag commit as `headSha`, and
+  the log of that run prints the digest of your archive.
 
 These checks show that a `release` run built an archive with this digest from
 a commit on `main`. They do not prove which job uploaded the asset. Another
