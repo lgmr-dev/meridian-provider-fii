@@ -147,6 +147,8 @@ repository has one maintainer and GitHub does not let the author of a pull
 request approve it. When a second person gets write access, require 1
 approval. This README does not prove the live settings.
 `gh api repos/lgmr-dev/meridian-provider-fii/rules/branches/main` reads them.
+`gh api repos/lgmr-dev/meridian-provider-fii/rulesets/<ruleset_id> --jq .bypass_actors` reads
+the bypass list, with the `ruleset_id` that the first command returns.
 
 ## Make a release
 
