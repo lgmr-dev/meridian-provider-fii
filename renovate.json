@@ -1,5 +1,6 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "Renovate updates only the GitHub Actions. No bot opens a PR for a Python vulnerability. A Dependabot alert reports only a package that a .in file names. The required audit check scans the three lock files on each PR and each push to main, and fails until the pins change. A pin in requirements.in is an owner decision. Dependabot security updates stay off.",
   "extends": ["config:recommended", "helpers:pinGitHubActionDigests"],
   "configMigration": true,
   "dependencyDashboard": {

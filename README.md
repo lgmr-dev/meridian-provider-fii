@@ -141,6 +141,17 @@ cannot find this difference.
 
 [AGENTS.md](AGENTS.md) has the commands and the rules.
 
+`main` takes a change only through a pull request, with the required checks,
+a linear history and no bypass. It requires 0 approvals, because this
+repository has one maintainer and GitHub does not let the author of a pull
+request approve it. When a second person gets write access, require 1
+approval. This README does not prove the live settings.
+`gh api repos/lgmr-dev/meridian-provider-fii/rules/branches/main` reads them.
+`gh api repos/lgmr-dev/meridian-provider-fii/rulesets/<ruleset_id> --jq .bypass_actors` reads
+the bypass list, with the `ruleset_id` that the first command returns.
+GitHub returns the list only to an account that can edit the ruleset, and `[]`
+shows no bypass.
+
 ## Make a release
 
 1. In a pull request, set `VERSION` in `meridian_provider_fii/identity.py`.
